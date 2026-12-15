@@ -1,29 +1,46 @@
-#include<iostream>
-#include<vector>
-#include<mutex>
-#include<thread>
+#include <chrono>
+#include <condition_variable>
+#include <iostream>
+#include <mutex>
+#include <queue>
+#include <thread>
 
-using namespace std;
-int count=0;
-mutex m;
-void work(int id){
-    lock_guard<mutex> lock(m);
-   for(int i=0;i<100000;i++){
-     
-      ++count;
+std::queue<int> q;
+std::mutex m;
+std::condition_variable cv;
+bool done = false;
 
-   }
+void consumer(int id) {
+    for (;;) {
+        std::unique_lock<std::mutex> lk(m);
+        cv.wait(lk, [] { return done || !q.empty(); });
+        if (done && q.empty()) return;
+        int item = q.front();
+        q.pop();
+        lk.unlock();
+        std::cout << "got " << item << " from consumer " << id << "\n";
+    }
 }
 
-int main(){
-    vector<thread> threads;
-    for(int i=0;i<4;i++){
-      threads.emplace_back(work,i);
+int main() {
+    std::thread t1(consumer,1);
+    std::thread t2(consumer,2);
+
+
+    for (int i = 1; i <= 5; ++i) {
+        {
+            std::lock_guard<std::mutex> lk(m);
+            q.push(i);
+        }
+        cv.notify_one();
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
     }
-    for(auto& t:threads){
-      
-      t.join();
-      
+
+    {
+        std::lock_guard<std::mutex> lk(m);
+        done = true;
     }
-    cout<<count;
+    cv.notify_all();
+    t1.join();
+    t2.join();
 }
