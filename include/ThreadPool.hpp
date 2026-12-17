@@ -11,13 +11,18 @@ using namespace std;
 
 class ThreadPool{
    public:
-    ThreadPool(size_t n=thread::hardware_concurrency()){
+    explicit ThreadPool(size_t n=thread::hardware_concurrency()){
         if(n==0)
           n=1;
         for(int i=0;i<n;i++)
         workers.emplace_back([this]{
             this->run();
         });
+    }
+     ThreadPool(const ThreadPool&) = delete;
+    ThreadPool& operator=(const ThreadPool&) = delete;
+    ~ThreadPool(){
+      shutdown();
     }
     void enqueue(function<void()> job){
         {
@@ -29,9 +34,32 @@ class ThreadPool{
         cv.notify_one();
 
     }
+    void shutdown(){
+      {
+        lock_guard<mutex> lg(mt);
+        if(stop) return;
+        stop=true;
+
+      }
+      cv.notify_all();
+      for(auto& t:workers){
+        if(t.joinable())
+        t.join();
+      }
+    }
     private:
      void run(){
-
+         function<void()> job;
+         while(true){
+          {
+            unique_lock<mutex> ul(mt);
+            cv.wait(ul,[this]{return stop || !jobs.empty();});
+            if(stop && jobs.empty())return;
+            job=move(jobs.front());
+            jobs.pop();
+          }
+          job();
+         }
      }
      mutex mt;
      bool stop=false;
